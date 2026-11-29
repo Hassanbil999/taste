@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Taste",
-  "version": "1.0",
-  "description": "Save anything you love online to your Taste agent.",
+  "version": "2.0",
+  "description": "Save anything you love online to your Taste agent, which keeps a living portrait of your taste.",
+  "icons": { "128": "icon.png" },
   "permissions": ["contextMenus", "storage", "activeTab", "scripting", "notifications"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },
   "options_page": "options.html",
-  "action": { "default_title": "Add to Taste" },
+  "action": { "default_title": "Add to Taste", "default_icon": { "128": "icon.png" } },
   "commands": {
     "save-to-taste": {
       "suggested_key": { "default": "Ctrl+Shift+S", "mac": "Command+Shift+S" },

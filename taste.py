@@ -37,6 +37,22 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+def load_env(path):
+    """Reads KEY=value lines from .env (never committed) without overriding the real environment."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    v = re.split(r"\s+#", v, 1)[0].strip().strip("\"'")     # allow trailing comments
+                    if v:
+                        os.environ.setdefault(k.strip(), v)
+    except FileNotFoundError:
+        pass
+
+load_env(os.path.join(HERE, ".env"))
 WEB = os.path.join(HERE, "web")
 DATA = os.environ.get("TASTE_DATA") or os.path.join(HERE, "data")
 os.makedirs(DATA, exist_ok=True)
@@ -1400,6 +1416,8 @@ def main():
     srv = ThreadingHTTPServer(("0.0.0.0", port), H)
     srv.daemon_threads = True
     log(f"Taste is running on port {port} (agent every {AGENT_HOURS:g}h, data in {DATA})")
+    if not TOKEN:
+        log("warning: TASTE_TOKEN is not set, so anyone can save or chat. Copy .env.example to .env and set it.")
     srv.serve_forever()
 
 if __name__ == "__main__":

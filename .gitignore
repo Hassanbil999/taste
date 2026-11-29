@@ -1,4 +1,13 @@
+# your taste, chat and agent log stay on your machine / Sprite
 data/
-taste.log
+# secrets
+.env
+.env.*
+!.env.example
+# logs and runtime
+*.log
+nohup.out
 __pycache__/
+*.pyc
 *.tmp
+.DS_Store
