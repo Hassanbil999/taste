@@ -867,7 +867,9 @@ Told you directly: {json.dumps([m['text'] for m in d['memory'][-15:]], ensure_as
 Reactions to finds: {json.dumps([{"title": f['title'], "type": f.get('type'), "verdict": f['status']} for f in d['feed'][:20] if f['status'] != 'new'], ensure_ascii=False)}
 Notes so far: {json.dumps([n['text'] for n in d['notes'][-8:]], ensure_ascii=False)}
 Finds today: {len(finds_today)}/{FINDS_PER_DAY} ({run_finds} added this run) (types: {sorted({f.get('type') for f in finds_today})})
-Waiting for their answer to a question: {pending_question()}"""
+Waiting for their answer to a question: {pending_question()}
+(If true, don't ask another question yet, but keep working: finding things, notes and the portrait don't need their answer.
+While finds today are under {FINDS_PER_DAY}, finding varied things that fit them is usually the most valuable work.)"""
 
 def agent_tool(name, args, run):
     a = args if isinstance(args, dict) else {}
