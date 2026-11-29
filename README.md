@@ -36,6 +36,13 @@ Every claim carries small chips that link to the saves behind it.
 
 ![The discovery feed](docs/feed.gif)
 
+**Export for AI, by context.** Every save and every trait is tagged by area: Visual / Design, Music, Writing, Ideas, Things, People. The agent tags them automatically, and you can change any tag (the small **#** next to it); your edits always win. Press **Export for AI** and it asks *what's this for?*: **Design, Music, Writing, Shopping**, or **Custom**. It then builds a short, focused prompt with only the relevant traits. For Design that means palette hex codes, style words, layout and mood, likes and dislikes, plus 3 example saves as links. Type a task ("a poster for my club") and the agent picks the traits that matter for that task itself.
+
+Each context has its own read-only link that opens without the token, so you can paste it into any AI or tool:
+- `/share/design`, `/share/music`, `/share/writing`, `/share/shopping`: living briefs that update as your taste changes
+- `/share/<id>`: a snapshot for a custom task
+- `.txt` or `.json` added to any of these: the same brief for agents and scripts
+
 **Share it.** `/card` turns your portrait into a link card, or an image you can download.
 
 ## Why it's an agent
@@ -119,6 +126,9 @@ Every POST needs the header `X-Taste-Token`.
 | `GET /api/state` · `GET /api/log` · `GET /events` | page state, agent runs, server-sent events |
 | `GET /api/chat` · `POST /api/chat` `{text}` · `POST /api/chat/start` | talk to Taste (token) |
 | `POST /api/feedback` `{id, verdict: like\|dislike\|clear}` | react to a find |
+| `GET /share/{design,music,writing,shopping}` (+ `.txt`, `.json`) | read-only taste brief for a context (no token) |
+| `POST /api/export` `{task}` → `{id, link}` · `GET /api/export/<id>` | brief for a custom task; the agent picks the traits |
+| `POST /api/tags` `{item \| claim, tags}` | change the area tags on a save or a trait |
 | `POST /api/agent/run` | run the agent now |
 | `POST /api/items/delete` `{id}` · `POST /api/clear` `{confirm: true}` | remove one save / wipe everything |
 

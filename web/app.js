@@ -4,6 +4,10 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const SECTIONS = { Visual: "Look, colour, form", Ideas: "Topics and beliefs", Sound: "Music and audio",
   Words: "Tone and writing", Things: "Objects, tools, products", People: "Who you admire" };
+const SECTION_TITLE = { Visual: "Visual / Design", Sound: "Music", Words: "Writing", Ideas: "Ideas", Things: "Things", People: "People" };
+const SECTION_AREA = { Visual: "design", Sound: "music", Words: "writing", Ideas: "ideas", Things: "things", People: "people" };
+const AREA_SHORT = { design: "Design", music: "Music", writing: "Writing", ideas: "Ideas", things: "Things", people: "People" };
+const tagChips = (tags, hide) => (tags || []).filter((t) => t !== hide).map((t) => `<span class="tg">${esc(AREA_SHORT[t] || t)}</span>`).join("");
 const HINTS = { Visual: "Save an image or a design you love.", Ideas: "Save an essay or an article.", Sound: "Save a song or an album.",
   Words: "Select a passage you love and save it.", Things: "Save a product or a tool.", People: "Save someone you admire." };
 
@@ -55,7 +59,8 @@ function chips(evidence) {
     return "";
   }).join("");
 }
-const claim = (c, tag = "p", cls = "claim") => `<${tag} class="${cls}" data-k="${hashKey(c.text)}">${esc(c.text)}${chips(c.evidence)}</${tag}>`;
+const tagBtn = (attr, id, tags) => `<button class="tagbtn" ${attr}="${esc(id)}" data-tags="${esc((tags || []).join(","))}" aria-label="Edit tags" title="Edit tags">#</button>`;
+const claim = (c, tag = "p", cls = "claim", sectionArea) => `<${tag} class="${cls}" data-k="${hashKey(c.text + (c.tags || []).join())}">${esc(c.text)}${chips(c.evidence)}<span class="tagset">${tagChips(c.tags, sectionArea)}${tagBtn("data-claim", c.cid, c.tags)}</span></${tag}>`;
 
 function render() {
   const d = state, p = d.profile;
@@ -87,8 +92,8 @@ function render() {
   $("#sections").innerHTML = Object.entries(SECTIONS).map(([name, sub]) => {
     const cs = (p.sections || {})[name] || [];
     return cs.length
-      ? `<div class="sec"><h3>${name}</h3>${cs.map((c) => claim(c)).join("")}</div>`
-      : `<div class="sec empty"><h3>${name}</h3><p>${esc(sub)}. ${esc(HINTS[name])}</p></div>`;
+      ? `<div class="sec"><h3>${SECTION_TITLE[name]}</h3>${cs.map((c) => claim(c, "p", "claim", SECTION_AREA[name])).join("")}</div>`
+      : `<div class="sec empty"><h3>${SECTION_TITLE[name]}</h3><p>${esc(sub)}. ${esc(HINTS[name])}</p></div>`;
   }).join("");
   $("#dislikes").innerHTML = (p.dislikes || []).map((c) => claim(c)).join("") || `<p class="none">Nothing yet. Pass on a find, or tell Taste what you can't stand.</p>`;
   $("#shifts").innerHTML = (p.shifts || []).map((c) => claim(c, "li", "")).join("") || `<li class="none">Your taste's story over time appears as you keep saving.</li>`;
@@ -117,6 +122,7 @@ function render() {
       ${img}<a class="t" href="${esc(it.url || "#")}" target="_blank" rel="noopener">${esc(it.title || it.url || "A passage you saved")}</a>
       <p>${esc(st === "pending" ? (it.text ? "“" + it.text.slice(0, 120) + "”" : "Reading it now…") : it.summary)}</p>
       ${dots ? `<div class="dots">${dots}</div>` : ""}
+      ${st !== "pending" ? `<div class="tagset">${tagChips(it.tags)}${tagBtn("data-item", it.id, it.tags)}</div>` : ""}
       ${st !== "pending" ? `<button class="rm" data-rm="${esc(it.id)}">remove</button>` : ""}</article>`;
   }).join("") || `<p class="none">Your saves will collect here.</p>`;
 
@@ -228,6 +234,102 @@ $("#chatForm").onsubmit = async (e) => {
   $("#chatIn").value = "";
   try { await api("/api/chat", { text: t }); } catch (x) { toast(x.message); $("#chatIn").value = t; }
 };
+
+// ---- tags: edit what the agent tagged
+let tagTarget = null;
+function openTags(btn) {
+  const pop = $("#tagPop"), r = btn.getBoundingClientRect();
+  tagTarget = { item: btn.dataset.item, claim: btn.dataset.claim, tags: new Set((btn.dataset.tags || "").split(",").filter(Boolean)) };
+  $("#tagChips").innerHTML = Object.entries(AREA_SHORT).map(([k, v]) =>
+    `<button data-tag="${k}" aria-pressed="${tagTarget.tags.has(k)}">${v}</button>`).join("");
+  pop.hidden = false;
+  const w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)) + "px";
+  pop.style.top = (r.bottom + h + 12 > innerHeight ? r.top - h - 8 : r.bottom + 8) + "px";
+  pop.querySelector("button").focus();
+}
+function closeTags() { $("#tagPop").hidden = true; tagTarget = null; }
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest(".tagbtn");
+  if (b) { e.stopPropagation(); if (!TOKEN) { showLock(); toast("Unlock with your token to edit tags."); return; } openTags(b); return; }
+  const t = e.target.closest("#tagChips [data-tag]");
+  if (t && tagTarget) {
+    const on = !tagTarget.tags.has(t.dataset.tag);
+    if (on) tagTarget.tags.add(t.dataset.tag);
+    else if (tagTarget.tags.size > 1) tagTarget.tags.delete(t.dataset.tag);
+    else { toast("Keep at least one tag."); return; }
+    t.setAttribute("aria-pressed", String(on));
+    try { await api("/api/tags", { item: tagTarget.item, claim: tagTarget.claim, tags: [...tagTarget.tags] }); } catch (x) { toast(x.message); }
+    return;
+  }
+  if (!e.target.closest("#tagPop")) closeTags();
+}, true);
+$("#tagDone").onclick = () => { closeTags(); toast("Tags saved. Taste will keep them."); };
+addEventListener("scroll", () => { if (tagTarget) closeTags(); }, { passive: true });
+
+// ---- export for AI
+const EX = { modal: $("#export"), last: null, poll: null };
+function openExport(open) {
+  EX.modal.hidden = !open;
+  document.body.style.overflow = open ? "hidden" : "";
+  if (open) $("#exChips button").focus();
+  else { clearInterval(EX.poll); $("#exportBtn").focus(); }
+}
+$("#exportBtn").onclick = () => openExport(true);
+$("#exClose").onclick = () => openExport(false);
+EX.modal.addEventListener("click", (e) => { if (e.target === EX.modal) openExport(false); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!EX.modal.hidden) openExport(false);
+  closeTags();
+});
+function showExport(j) {
+  $("#exWait").hidden = true; $("#exOut").hidden = false;
+  const link = location.origin + j.link;
+  EX.last = { prompt: j.prompt, link };
+  $("#exPrompt").value = j.prompt;
+  $("#exLink").href = link; $("#exLink").textContent = "Open " + j.link;
+  const areas = (j.data && j.data.areas) || [];
+  $("#exAreas").innerHTML = areas.map((a) => `<span class="tg">${esc(AREA_SHORT[a] || a)}</span>`).join("") +
+    `<span class="muted">${j.prompt.length} characters</span>`;
+  $("#exNote").textContent = j.live
+    ? "Anyone with the link can read this brief, without your token. It updates as your taste changes."
+    : "Anyone with the link can read this brief, without your token. It's a snapshot for this task.";
+}
+document.querySelectorAll("#exChips button").forEach((b) => b.onclick = async () => {
+  document.querySelectorAll("#exChips button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  clearInterval(EX.poll);
+  const ctx = b.dataset.ctx;
+  $("#exTask").hidden = ctx !== "custom";
+  $("#exWait").hidden = true;
+  if (ctx === "custom") { $("#exOut").hidden = true; $("#exTaskIn").focus(); return; }
+  try {
+    const r = await fetch(`/share/${ctx}.json`);
+    if (!r.ok) throw new Error("Save a few things first, then export.");
+    showExport(await r.json());
+  } catch (x) { toast(x.message); }
+});
+$("#exTask").onsubmit = async (e) => {
+  e.preventDefault();
+  const task = $("#exTaskIn").value.trim();
+  if (!task) return;
+  $("#exOut").hidden = true; $("#exWait").hidden = false;
+  try {
+    const j = await api("/api/export", { task });
+    let tries = 0;
+    clearInterval(EX.poll);
+    EX.poll = setInterval(async () => {
+      if (++tries > 80) { clearInterval(EX.poll); $("#exWait").hidden = true; toast("That took too long. Try again in a moment."); return; }
+      try {
+        const r = await (await fetch(`/api/export/${j.id}`)).json();
+        if (r.status === "done") { clearInterval(EX.poll); showExport(await (await fetch(`/share/${j.id}.json`)).json()); }
+      } catch (x) {}
+    }, 1500);
+  } catch (x) { $("#exWait").hidden = true; toast(x.message); }
+};
+async function copy(text, done) { try { await navigator.clipboard.writeText(text); toast(done); } catch (e) { toast("Select the text and copy it."); } }
+$("#exCopy").onclick = () => EX.last && copy(EX.last.prompt, "Prompt copied. Paste it into any AI.");
+$("#exCopyLink").onclick = () => EX.last && copy(EX.last.link, "Share link copied.");
 
 // ---- start
 connect();

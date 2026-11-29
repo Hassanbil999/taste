@@ -18,6 +18,7 @@
   <nav>
     <a href="/log">Agent log</a>
     <a href="/card" target="_blank" rel="noopener">Share card</a>
+    <button id="exportBtn" class="ghost">Export for AI</button>
     <button id="chatBtn" class="pill">Talk to Taste</button>
   </nav>
 </header>
@@ -81,6 +82,38 @@
     <button>Send</button>
   </form>
 </aside>
+<div id="export" class="modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="exTitle">
+    <div class="sheet-head">
+      <div><h3 id="exTitle">Export for AI</h3><small>A short brief with only the parts of your taste that matter.</small></div>
+      <button id="exClose" class="x" aria-label="Close">&times;</button>
+    </div>
+    <p class="q">What's this for?</p>
+    <div class="ctx-chips" id="exChips" role="group" aria-label="What's this for?">
+      <button data-ctx="design">Design</button><button data-ctx="music">Music</button><button data-ctx="writing">Writing</button>
+      <button data-ctx="shopping">Shopping</button><button data-ctx="custom">Custom</button>
+    </div>
+    <form id="exTask" class="ex-task" hidden>
+      <input id="exTaskIn" placeholder="Describe the task, e.g. a poster for my club" autocomplete="off" aria-label="Describe the task">
+      <button>Build</button>
+    </form>
+    <p id="exWait" class="typing" hidden>Picking the traits that matter for this task…</p>
+    <div id="exOut" class="ex-out" hidden>
+      <div class="ex-areas" id="exAreas"></div>
+      <textarea id="exPrompt" readonly rows="13" aria-label="Your prompt"></textarea>
+      <div class="ex-row">
+        <button id="exCopy" class="pill">Copy prompt</button>
+        <button id="exCopyLink" class="ghost">Copy share link</button>
+        <a id="exLink" href="#" target="_blank" rel="noopener">Open</a>
+      </div>
+      <p class="muted ex-note" id="exNote"></p>
+    </div>
+  </div>
+</div>
+<div id="tagPop" class="tagpop" hidden role="dialog" aria-label="Edit tags">
+  <p>Tag this as</p><div id="tagChips" class="tag-chips"></div>
+  <button id="tagDone" class="ghost">Done</button>
+</div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 </body>

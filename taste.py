@@ -31,7 +31,7 @@ Endpoints (POSTs need the header X-Taste-Token: $TASTE_TOKEN)
   POST /api/items/delete  {id}
   POST /api/clear         {confirm: true}  wipes everything (a backup is kept in data/)
 """
-import base64, hmac, html, json, os, queue, re, shutil, subprocess, sys, threading, time, uuid
+import base64, hashlib, hmac, html, json, os, queue, re, shutil, subprocess, sys, threading, time, uuid
 import urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -64,6 +64,30 @@ AGENT_HOURS = float(os.environ.get("TASTE_AGENT_HOURS", "3"))
 FINDS_PER_DAY = 5
 SECTIONS = ["Visual", "Ideas", "Sound", "Words", "Things", "People"]
 KINDS = ["image", "article", "text", "link", "video", "music", "product", "repo", "person"]
+AREAS = ["design", "music", "writing", "ideas", "things", "people"]
+AREA_LABEL = {"design": "Visual / Design", "music": "Music", "writing": "Writing", "ideas": "Ideas",
+              "things": "Things", "people": "People"}
+SECTION_AREA = {"Visual": "design", "Sound": "music", "Words": "writing", "Ideas": "ideas", "Things": "things", "People": "people"}
+KIND_AREAS = {"image": ["design"], "video": ["design"], "music": ["music"], "article": ["writing", "ideas"],
+              "text": ["writing"], "product": ["things", "design"], "repo": ["things", "ideas"], "person": ["people"]}
+TAG_ALIAS = {"visual": "design", "visual / design": "design", "visual/design": "design", "sound": "music",
+             "audio": "music", "words": "writing", "products": "things", "shopping": "things", "objects": "things"}
+CONTEXTS = {"design": {"label": "Design", "areas": ["design"], "purpose": "visual design work: layouts, posters, interfaces, brand"},
+            "music": {"label": "Music", "areas": ["music"], "purpose": "music: what to listen to, playlists, what to make"},
+            "writing": {"label": "Writing", "areas": ["writing", "ideas"], "purpose": "writing in my voice and on topics I care about"},
+            "shopping": {"label": "Shopping", "areas": ["things", "design"], "purpose": "choosing things to buy: objects, tools, gifts"}}
+
+def clean_tags(x):
+    out = []
+    for v in x if isinstance(x, list) else ([x] if x else []):
+        t = TAG_ALIAS.get(str(v).strip().lower(), str(v).strip().lower())
+        if t in AREAS and t not in out:
+            out.append(t)
+    return out
+
+def cid(text):
+    return hashlib.sha1(str(text).strip().encode("utf-8")).hexdigest()[:10]
+
 UA = "Mozilla/5.0 (compatible; TasteAgent/2.0; +https://github.com/Hassanbil999/taste)"
 HEX = re.compile(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
 LOCK = threading.RLock()          # every read-modify-write of data/*.json
@@ -107,7 +131,7 @@ def empty_profile():
 
 def empty_state():
     return {"items": [], "profile": empty_profile(), "history": [], "feed": [], "memory": [],
-            "notes": [], "agent": {"last_run": 0}}
+            "notes": [], "agent": {"last_run": 0}, "claim_tags": {}, "exports": []}
 
 def load():
     d = read_json(DB, empty_state)
@@ -583,7 +607,8 @@ Return ONLY JSON:
  "era": the era or decade it evokes,
  "vibe": 2-4 words,
  "keywords": 3-6 short style words,
- "section": the best fit of {SECTIONS}}}"""
+ "section": the best fit of {SECTIONS},
+ "areas": 1-3 areas it belongs to, from {AREAS}}}"""
         out = ask_json(prompt, image or None)
         if not isinstance(out, dict):
             raise ValueError("model did not return an object")
@@ -596,7 +621,8 @@ Return ONLY JSON:
                       tone=str(out.get("tone") or "")[:80], values=clean_list(out.get("values"), 3),
                       era=str(out.get("era") or "")[:40], vibe=str(out.get("vibe") or "")[:60],
                       keywords=clean_list(out.get("keywords"), 6, 30),
-                      section=out.get("section") if out.get("section") in SECTIONS else "Things")
+                      section=out.get("section") if out.get("section") in SECTIONS else "Things",
+                      tags=clean_tags(out.get("areas")))
         log("studied:", item_id, fields["kind"], "-", fields["summary"][:120])
     except ModelUnavailable:
         fields = dict(status="waiting", summary="Taste couldn't reach its model just now. It will study this one on its next run.")
@@ -607,6 +633,8 @@ Return ONLY JSON:
         d = load()
         for i in d["items"]:
             if i["id"] == item_id:
+                if i.get("tags_by") == "you":
+                    fields.pop("tags", None)        # your own tags always win
                 i.update(fields)
         save_db(d)
     broadcast("item", {"id": item_id})
@@ -674,7 +702,7 @@ def clean_claims(lst, valid, n, titles=None, index=None):
         text = str(c.get("text") or c.get("claim") or c.get("pattern") or "").strip()[:320]
         ev = resolve_ids(c.get("evidence") or c.get("ids") or [], valid, titles or {}) or infer_evidence(text, index or [])
         if text and ev:
-            out.append({"text": text, "evidence": list(dict.fromkeys(ev))[:8]})
+            out.append({"text": text, "evidence": list(dict.fromkeys(ev))[:8], "tags": clean_tags(c.get("tags"))})
         elif text:
             dropped.append(text[:60])
     if dropped:
@@ -716,7 +744,7 @@ Return ONLY JSON:
  "dislikes": [claims] (what they push away, only with evidence; may be empty),
  "shifts": [claims] (how their taste has moved over time, if the dates or earlier versions show it; may be empty),
  "words": 8-12 short style words for them (respect what they told you: drop words they rejected)}}
-A claim is {{"text": "...", "evidence": [ids of the saves / told-you / reactions / notes behind it]}}.
+A claim is {{"text": "...", "evidence": [ids of the saves / told-you / reactions / notes behind it], "tags": [areas from {AREAS}]}}.
 Sections: Visual (look, colour, form), Ideas (topics, beliefs), Sound (music, audio), Words (tone, writing),
 Things (objects, products, tools), People (who they admire). 0-4 claims per section; leave a section empty
 rather than invent. Every claim MUST cite at least one real id from above, written exactly (e.g. "{done[0]['id'] if done else 'abc123'}"),
@@ -1132,6 +1160,205 @@ def agent_scheduler():
             log("scheduler:", e)
         time.sleep(60)
 
+# ================================================================ tags + export for AI
+def item_tags(it):
+    """Your tags if you set them, else the agent's, else a guess from the kind and section."""
+    t = clean_tags(it.get("tags"))
+    if t:
+        return t
+    guess = ([SECTION_AREA[it["section"]]] if it.get("section") in SECTION_AREA else []) + KIND_AREAS.get(it.get("kind"), [])
+    return clean_tags(guess) or ["ideas"]
+
+def traits(d):
+    """Every claim in the portrait with its id and effective tags (your override > section > model > evidence)."""
+    itags = {i["id"]: item_tags(i) for i in d["items"]}
+    p, out = d["profile"], []
+    groups = [(c, "like", s) for s, cs in p["sections"].items() for c in cs] + \
+             [(c, "pattern", None) for c in p.get("patterns", [])] + [(c, "shift", None) for c in p.get("shifts", [])] + \
+             [(c, "dislike", None) for c in p.get("dislikes", [])]
+    for c, kind, section in groups:
+        k = cid(c["text"])
+        tags = d.get("claim_tags", {}).get(k)
+        if tags is None:
+            tags = clean_tags(([SECTION_AREA[section]] if section else []) + clean_tags(c.get("tags")))
+            if not tags:
+                tags = clean_tags([t for e in c.get("evidence", []) for t in itags.get(e, [])])
+        out.append({"cid": k, "kind": kind, "text": c["text"], "evidence": c.get("evidence", []), "tags": tags or ["ideas"],
+                    "edited": k in d.get("claim_tags", {})})
+    return out, itags
+
+def build_export(d, areas, purpose, picks=None, examples=None, note=""):
+    """A short, focused brief: only the traits that matter for these areas (or the ones picked for a task)."""
+    tr, itags = traits(d)
+    want = set(areas)
+    rel = lambda tags: bool(set(tags) & want)
+    chosen = [t for t in tr if t["cid"] in picks] if picks else [t for t in tr if rel(t["tags"])]
+    done = [i for i in d["items"] if i.get("status") == "done"]
+    items = [i for i in done if rel(itags[i["id"]])]
+    uniq = lambda xs, n: list(dict.fromkeys(x.strip() for x in xs if x and x.strip()))[:n]
+    counts = {}
+    for i in items:
+        for w in i.get("keywords", []) + [i.get("vibe", "")]:
+            if w:
+                counts[w.lower()] = counts.get(w.lower(), 0) + 1
+    words = [w for w in (d["profile"].get("words") or []) if w in counts] + sorted(counts, key=lambda w: -counts[w])
+    details = []
+    if "design" in want:
+        details.append(("Layout & mood", uniq([i.get("style", "") for i in items] + [i.get("mood", "") for i in items], 6)))
+    if "music" in want:
+        details.append(("Moods & eras", uniq([i.get("mood", "") for i in items] + [i.get("era", "") for i in items], 6)))
+    if "writing" in want:
+        details.append(("Tone", uniq([i.get("tone", "") for i in items], 5)))
+    if "things" in want:
+        details.append(("Values", uniq([v for i in items for v in i.get("values", [])], 6)))
+    by_id = {i["id"]: i for i in done}
+    ex = [by_id[e] for e in (examples or []) if e in by_id] or [i for i in items if i.get("url")]
+    feed_area = lambda f: KIND_AREAS.get(f.get("type"), ["ideas"])
+    return {
+        "purpose": purpose, "areas": [a for a in AREAS if a in want],
+        "palette": [{"hex": c["hex"], "name": c.get("name", "")} for c in d["profile"].get("palette", [])]
+                   if want & {"design", "things"} else [],
+        "words": uniq(words, 10),
+        "details": [(k, v) for k, v in details if v],
+        "likes": uniq([t["text"] for t in chosen if t["kind"] == "pattern"][:3] +
+                      [t["text"] for t in chosen if t["kind"] in ("like", "shift")][:5], 7),
+        "avoid": uniq([t["text"] for t in chosen if t["kind"] == "dislike"][:4] +
+                      [f"Not for me: {f['title']}" for f in d["feed"] if f["status"] == "disliked" and rel(feed_area(f))][:2], 5),
+        "told": [m["text"] for m in d["memory"][-3:]],
+        "examples": [{"title": i.get("title") or i["url"], "url": i["url"]} for i in ex if i.get("url")][:3],
+        "note": note}
+
+FIRST_PERSON = [(r"\byou're\b", "I'm"), (r"\byou've\b", "I've"), (r"\byou'll\b", "I'll"), (r"\byou'd\b", "I'd"),
+                (r"\byou are\b", "I am"), (r"\byou were\b", "I was"), (r"\byourself\b", "myself"), (r"\byours\b", "mine"),
+                (r"\byour\b", "my"), (r"\byou(?=\s*(?:[.,;:!?)]|$))", "me")]
+OBJECT_YOU = re.compile(r"\b(to|for|with|at|of|by|from|about|move|moves|suit|suits|give|gives|let|lets|make|makes|"
+                        r"pull|pulls|draw|draws|grab|grabs|help|helps|keep|keeps|tell|tells)\s+you\b", re.I)
+
+def first_person(t):
+    """The portrait says 'You keep choosing…'; a prompt written by me should say 'I keep choosing…'."""
+    for pat, rep_ in FIRST_PERSON:
+        t = re.sub(pat, lambda m, r=rep_: r[0].upper() + r[1:] if m.group(0)[0].isupper() else r, t, flags=re.I)
+    t = OBJECT_YOU.sub(lambda m: m.group(1) + " me", t)
+    return re.sub(r"\byou\b", lambda m: "I", t, flags=re.I)
+
+def short(t, n=70):
+    t = str(t).strip()
+    return t if len(t) <= n else t[:n].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+def render_prompt(x):
+    L = [f"I want help with {x['purpose']}. Work from my taste below; it's specific, so use it.", ""]
+    if x["palette"]:
+        L.append("Palette: " + ", ".join(f"{c['hex']}" + (f" ({c['name']})" if c["name"] else "") for c in x["palette"]))
+    if x["words"]:
+        L.append("Style words: " + ", ".join(x["words"]))
+    for k, v in x["details"]:
+        L.append(f"{k}: " + "; ".join(short(t) for t in v))
+    if x["likes"]:
+        L += ["", "What I like:"] + [f"- {first_person(t)}" for t in x["likes"]]
+    if x["avoid"]:
+        L += ["", "What I avoid:"] + [f"- {first_person(t)}" for t in x["avoid"]]
+    if x["told"]:
+        L += ["", "Things I've said about my taste (these override everything):"] + [f"- {t}" for t in x["told"]]
+    if x["examples"]:
+        L += ["", "Examples of things I love:"] + [f"- {e['title']}: {e['url']}" for e in x["examples"]]
+    if x.get("note"):
+        L += ["", x["note"].rstrip(".") + "."]
+    L += ["", "Keep to this taste. If something you suggest goes against it, say so and explain why."]
+    return "\n".join(L)
+
+TASK_HINTS = [("design", r"poster|logo|brand|design|layout|ui\b|ux|website|landing|room|interior|colou?r|font|type|flyer|deck|slide|illustrat|photo|visual|cover|card"),
+              ("music", r"playlist|song|music|album|track|dj|band|listen|soundtrack|mix"),
+              ("writing", r"write|essay|email|post|caption|bio|newsletter|story|blog|copy|tagline|speech|letter|tweet"),
+              ("things", r"buy|gift|shop|outfit|furniture|gear|product|present|wardrobe|desk|setup"),
+              ("ideas", r"book|read|topic|talk|learn|course|podcast|idea"),
+              ("people", r"who |people|mentor|follow|hero|inspir")]
+
+def guess_areas(task):
+    t = task.lower()
+    return [a for a, pat in TASK_HINTS if re.search(pat, t)] or ["design", "ideas"]
+
+def export_task(xid, task):
+    """For a free-form task, the model picks which traits and saves matter. Falls back to keyword matching."""
+    d = load()
+    tr, itags = traits(d)
+    done = [i for i in d["items"] if i.get("status") == "done"]
+    areas, picks, examples, note = guess_areas(task), None, None, ""
+    try:
+        out = ask_json(f"""Someone wants help with this task: "{task}".
+From their taste profile, pick ONLY what matters for this task. Fewer, sharper traits beat everything.
+
+Traits (id, areas, text): {json.dumps([[t['cid'], t['tags'], t['kind'], t['text']] for t in tr], ensure_ascii=False)}
+Saves (id, areas, title): {json.dumps([[i['id'], itags[i['id']], i.get('title', '')[:60]] for i in done[:40]], ensure_ascii=False)}
+
+Return ONLY JSON: {{"areas": 1-3 of {AREAS}, "traits": [3-8 trait ids], "examples": [up to 3 save ids that are the best
+reference for this task], "note": "one sentence on how their taste should shape THIS task"}}""")
+        areas = clean_tags(out.get("areas")) or areas
+        valid = {t["cid"] for t in tr}
+        picks = [c for c in out.get("traits", []) if c in valid] or None
+        examples = [e for e in out.get("examples", []) if e in itags][:3] or None
+        note = str(out.get("note") or "")[:240]
+    except Exception as e:
+        log("export: model unavailable, matching by keywords:", str(e)[:120])
+    x = build_export(load(), areas, task, picks, examples, note)
+    with LOCK:
+        d = load()
+        for e in d["exports"]:
+            if e["id"] == xid:
+                e.update(status="done", data=x, prompt=render_prompt(x))
+        save_db(d)
+    broadcast("export", {"id": xid})
+
+def queue_export(task):
+    xid = new_id("x")
+    with LOCK:
+        d = load()
+        d["exports"].insert(0, {"id": xid, "task": task[:300], "time": now(), "status": "building"})
+        d["exports"] = d["exports"][:60]
+        save_db(d)
+    threading.Thread(target=export_task, args=(xid, task), daemon=True).start()
+    return xid
+
+def find_export(name):
+    """('design', data) for a context, or the saved export for a custom task. None if unknown."""
+    d = load()
+    if name in CONTEXTS:
+        c = CONTEXTS[name]
+        x = build_export(d, c["areas"], c["purpose"])
+        return {"id": name, "title": c["label"], "live": True, "data": x, "prompt": render_prompt(x), "status": "done"}
+    e = next((e for e in d["exports"] if e["id"] == name), None)
+    if e:
+        return {"id": e["id"], "title": e["task"], "live": False, "data": e.get("data"), "prompt": e.get("prompt", ""),
+                "status": e["status"], "time": e["time"]}
+    return None
+
+def share_html(x):
+    e = html.escape
+    data = x.get("data") or {}
+    sw = "".join(f'<span class="sw"><span style="background:{e(c["hex"])}"></span><b>{e(c["name"] or c["hex"])}</b>{e(c["hex"])}</span>'
+                 for c in data.get("palette", []))
+    ex = "".join(f'<li><a href="{e(i["url"])}" target="_blank" rel="noopener">{e(i["title"])}</a></li>' for i in data.get("examples", []))
+    sub = ("A living brief: it updates as my taste changes." if x["live"] else
+           f"Made {time.strftime('%d %b %Y', time.localtime(x.get('time', now())))} for this task.")
+    title = f"My taste, for {x['title'].lower()}" if x["live"] else f"My taste, for: {x['title']}"
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{e(title)}</title><meta name="description" content="{e(x['prompt'][:200])}">
+<meta property="og:title" content="{e(title)}"><meta property="og:description" content="A taste brief to paste into any AI.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..650;1,9..144,300..500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css"></head><body>
+<header class="bar"><a class="mark" href="/">Taste</a><span class="status live"><i></i><span>read-only brief</span></span>
+<nav><a href="/">Full portrait</a><a href="/share/{e(x['id'])}.txt">Plain text</a></nav></header>
+<main><section class="hero"><p class="eyebrow">{e(sub)}</p><h1 class="summary" style="font-size:clamp(28px,4vw,44px)">{e(title)}</h1>
+{f'<div class="palette">{sw}</div>' if sw else ''}</section>
+<section class="block"><div class="head"><h2>Paste this into any AI</h2><button class="pill" id="copy">Copy prompt</button></div>
+<pre class="brief" id="brief">{e(x['prompt'])}</pre></section>
+{f'<section class="block"><h2>Examples</h2><ul class="exlist">{ex}</ul></section>' if ex else ''}
+</main><div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script>document.getElementById('copy').onclick=async()=>{{const t=document.getElementById('toast');
+try{{await navigator.clipboard.writeText(document.getElementById('brief').textContent);t.textContent='Copied. Paste it into any AI.'}}
+catch(e){{t.textContent='Select the text and copy it.'}}t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)}};</script>
+</body></html>"""
+
 # ================================================================ share card
 def wrap(text, width):
     lines, line = [], ""
@@ -1211,7 +1438,17 @@ def public_state():
     d["status"] = dict(STATUS, studying=sum(1 for i in d["items"] if i.get("status") == "pending"))
     d["agent"]["next_run"] = d["agent"].get("last_run", 0) + AGENT_HOURS * 3600
     d["feed"] = d["feed"][:20]
-    d["items"] = d["items"][:120]
+    tr, itags = traits(d)
+    eff = {t["cid"]: t for t in tr}
+    p = d["profile"]
+    for c in [c for cs in p["sections"].values() for c in cs] + p["patterns"] + p["dislikes"] + p["shifts"]:
+        t = eff.get(cid(c["text"]), {})
+        c.update(cid=cid(c["text"]), tags=t.get("tags", []), edited=t.get("edited", False))
+    d["items"] = [dict(i, tags=itags[i["id"]]) for i in d["items"][:120]]
+    d["areas"] = [{"key": a, "label": AREA_LABEL[a]} for a in AREAS]
+    d["contexts"] = [{"key": k, "label": c["label"]} for k, c in CONTEXTS.items()]
+    d["exports"] = [{k: e.get(k) for k in ("id", "task", "time", "status")} for e in d["exports"][:8]]
+    d.pop("claim_tags", None)
     return d
 
 class H(BaseHTTPRequestHandler):
@@ -1290,6 +1527,24 @@ class H(BaseHTTPRequestHandler):
             if not self.authed():
                 return self._send(401, {"error": "Taste needs your token to show the chat."})
             return self._send(200, load_chat())
+        m = re.fullmatch(r"/share/([a-z0-9]{2,12})(\.txt|\.json)?", p)
+        if m:
+            x = find_export(m.group(1))
+            if not x or x["status"] != "done":
+                return self._send(404, {"error": "No brief here (yet)."})
+            if m.group(2) == ".txt":
+                return self._send(200, x["prompt"], "text/plain; charset=utf-8")
+            if m.group(2) == ".json":
+                return self._send(200, {"id": x["id"], "title": x["title"], "live": x["live"], "prompt": x["prompt"],
+                                        "link": f"/share/{x['id']}", "data": x["data"]})
+            return self._send(200, share_html(x), STATIC[".html"])
+        m = re.fullmatch(r"/api/export/([a-z0-9]{2,12})", p)
+        if m:
+            x = find_export(m.group(1))
+            if not x:
+                return self._send(404, {"error": "That export is gone."})
+            return self._send(200, {"id": x["id"], "status": x["status"], "prompt": x["prompt"], "link": f"/share/{x['id']}",
+                                    "title": x["title"], "live": x["live"]})
         if p == "/card.svg":
             return self._send(200, card_svg(load()), "image/svg+xml; charset=utf-8")
         if p == "/card":
@@ -1332,6 +1587,28 @@ class H(BaseHTTPRequestHandler):
             if p == "/api/chat/start":
                 threading.Thread(target=start_chat, daemon=True).start()
                 return self._send(202, {"ok": True})
+            if p == "/api/export":
+                task = str(body.get("task") or "").strip()[:300]
+                if not task:
+                    return self._send(400, {"error": "Describe what it's for first."})
+                xid = queue_export(task)
+                return self._send(202, {"ok": True, "id": xid, "link": f"/share/{xid}"})
+            if p == "/api/tags":
+                tags = clean_tags(body.get("tags"))
+                with LOCK:
+                    d = load()
+                    if body.get("item"):
+                        it = next((i for i in d["items"] if i["id"] == body["item"]), None)
+                        if not it:
+                            return self._send(404, {"error": "That save is gone."})
+                        it.update(tags=tags or item_tags(dict(it, tags=[])), tags_by="you")
+                    elif body.get("claim"):
+                        d.setdefault("claim_tags", {})[str(body["claim"])[:12]] = tags
+                    else:
+                        return self._send(400, {"error": "Say which save or trait to tag."})
+                    save_db(d)
+                broadcast("profile", {})
+                return self._send(200, {"ok": True, "tags": tags})
             if p == "/api/feedback":
                 verdict = {"like": "liked", "dislike": "disliked", "clear": "new"}.get(body.get("verdict"))
                 if not verdict:
