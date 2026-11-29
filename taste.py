@@ -618,7 +618,21 @@ def taste_words(d, n=12):
                 counts[k.lower()] = counts.get(k.lower(), 0) + 1
     return sorted(counts, key=lambda k: (-counts[k], k))[:n]
 
-def clean_claims(lst, valid, n):
+def resolve_ids(evidence, valid, titles):
+    """Models sometimes cite a save by title instead of id; map those back to ids."""
+    out = []
+    for e in evidence if isinstance(evidence, list) else [evidence]:
+        e = str(e).strip()
+        if e in valid:
+            out.append(e)
+            continue
+        low = e.lower().strip("\"' ")
+        hit = next((i for t, i in titles.items() if len(low) >= 4 and (low == t or low in t or t in low)), None)
+        if hit:
+            out.append(hit)
+    return out
+
+def clean_claims(lst, valid, n, titles=None):
     out = []
     for c in lst if isinstance(lst, list) else []:
         if isinstance(c, str):
@@ -626,7 +640,7 @@ def clean_claims(lst, valid, n):
         if not isinstance(c, dict):
             continue
         text = str(c.get("text") or "").strip()[:320]
-        ev = [str(e) for e in (c.get("evidence") or []) if str(e) in valid]
+        ev = resolve_ids(c.get("evidence") or [], valid, titles or {})
         if text and ev:
             out.append({"text": text, "evidence": list(dict.fromkeys(ev))[:8]})
     return out[:n]
@@ -669,9 +683,12 @@ Return ONLY JSON:
 A claim is {{"text": "...", "evidence": [ids of the saves / told-you / reactions / notes behind it]}}.
 Sections: Visual (look, colour, form), Ideas (topics, beliefs), Sound (music, audio), Words (tone, writing),
 Things (objects, products, tools), People (who they admire). 0-4 claims per section; leave a section empty
-rather than invent. Every claim MUST cite at least one real id from above."""
+rather than invent. Every claim MUST cite at least one real id from above, written exactly (e.g. "{done[0]['id'] if done else 'abc123'}"),
+not a title. Patterns are the most important part: always give 2-5."""
         out = ask_json(prompt)
         valid = {i["id"] for i in done} | {m["id"] for m in d["memory"]} | {f["id"] for f in d["feed"]} | {n["id"] for n in d["notes"]}
+        titles = {str(i.get("title") or "").lower(): i["id"] for i in done if len(str(i.get("title") or "")) > 3}
+        titles.update({str(f.get("title") or "").lower(): f["id"] for f in d["feed"] if len(str(f.get("title") or "")) > 3})
         summary = str(out.get("summary") or "").strip() if isinstance(out, dict) else ""
         if len(summary) < 40:
             raise ValueError("profile came back without a summary")
@@ -680,10 +697,11 @@ rather than invent. Every claim MUST cite at least one real id from above."""
         for p in out.get("palette") if isinstance(out.get("palette"), list) else []:
             if isinstance(p, dict) and clean_hex([p.get("hex", "")]):
                 palette.append({"hex": clean_hex([p["hex"]])[0], "name": str(p.get("name") or "")[:40],
-                                "evidence": [e for e in (p.get("evidence") or []) if str(e) in valid][:6]})
-        new = {"summary": summary[:1200], "sections": {s: clean_claims(secs.get(s), valid, 4) for s in SECTIONS},
-               "palette": palette[:8], "patterns": clean_claims(out.get("patterns"), valid, 5),
-               "dislikes": clean_claims(out.get("dislikes"), valid, 5), "shifts": clean_claims(out.get("shifts"), valid, 5),
+                                "evidence": resolve_ids(p.get("evidence") or [], valid, titles)[:6]})
+        cc = lambda x, n: clean_claims(x, valid, n, titles)
+        new = {"summary": summary[:1200], "sections": {s: cc(secs.get(s), 4) for s in SECTIONS},
+               "palette": palette[:8], "patterns": cc(out.get("patterns"), 5),
+               "dislikes": cc(out.get("dislikes"), 5), "shifts": cc(out.get("shifts"), 5),
                "words": clean_list(out.get("words"), 12, 30)}
         if not any(new["sections"].values()) and not new["patterns"]:
             raise ValueError("profile came back with no evidence-backed claims")
@@ -839,12 +857,52 @@ def web_search(query):
             if "uddg=" in link:
                 link = urllib.parse.unquote(re.search(r"uddg=([^&]+)", link).group(1))
             res.append({"title": re.sub(r"<[^>]+>", "", html.unescape(m.group(2))).strip(), "url": link, "snippet": ""})
-        return res[:6], "DuckDuckGo"
+        if res:
+            return res[:6], "DuckDuckGo"
+    except Exception as e:
+        log("duckduckgo unavailable:", str(e)[:80])
+    try:                                                  # last resort: Wikipedia + Hacker News
+        res = catalog_search("wikipedia", q)[:3] + catalog_search("articles", q)[:3]
+        return res, "Wikipedia + Hacker News"
     except Exception as e:
         return [], f"search failed: {str(e)[:80]}"
 
+def catalog_search(where, query):
+    """Keyless catalogs that work from any server: real URLs and cover images, no API keys."""
+    q = urllib.parse.quote(query[:150])
+    out = []
+    if where == "music":
+        for r in http(f"https://itunes.apple.com/search?entity=album&limit=6&term={q}", timeout=20).get("results", []):
+            out.append({"title": f"{r.get('collectionName')} - {r.get('artistName')} ({str(r.get('releaseDate', ''))[:4]})",
+                        "url": r.get("collectionViewUrl", "").split("?")[0], "type": "music",
+                        "image": str(r.get("artworkUrl100", "")).replace("100x100", "600x600"), "snippet": r.get("primaryGenreName", "")})
+    elif where == "books":
+        for r in http(f"https://openlibrary.org/search.json?limit=6&q={q}", timeout=25).get("docs", []):
+            out.append({"title": f"{r.get('title')} - {', '.join(r.get('author_name', [])[:2])} ({r.get('first_publish_year', '')})",
+                        "url": "https://openlibrary.org" + r.get("key", ""), "type": "article",
+                        "image": f"https://covers.openlibrary.org/b/id/{r['cover_i']}-L.jpg" if r.get("cover_i") else "", "snippet": ""})
+    elif where == "repos":
+        for r in http(f"https://api.github.com/search/repositories?per_page=6&q={q}", timeout=20).get("items", []):
+            out.append({"title": r["full_name"], "url": r["html_url"], "type": "repo", "snippet": (r.get("description") or "")[:160],
+                        "image": f"https://opengraph.githubassets.com/1/{r['full_name']}"})
+    elif where == "wikipedia":
+        for r in http(f"https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=6&srsearch={q}",
+                      timeout=20).get("query", {}).get("search", []):
+            out.append({"title": r["title"], "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(r["title"].replace(" ", "_")),
+                        "type": "link", "snippet": re.sub(r"<[^>]+>", "", html.unescape(r.get("snippet", "")))[:160]})
+    elif where == "articles":
+        for r in http(f"https://hn.algolia.com/api/v1/search?tags=story&hitsPerPage=8&query={q}", timeout=20).get("hits", []):
+            if r.get("url"):
+                out.append({"title": r.get("title", ""), "url": r["url"], "type": "article", "snippet": f"{r.get('points', 0)} points on Hacker News"})
+    else:
+        raise ValueError("where must be music, books, repos, wikipedia or articles")
+    return out[:6]
+
 AGENT_TOOLS = """Tools (call exactly one per step):
-- web_search {"query": "..."}: search the web for things that may fit them.
+- search_catalog {"where": "music" | "books" | "repos" | "wikipedia" | "articles", "query": "..."}: reliable catalogs
+  (albums, books, GitHub repos, Wikipedia for people / art / design / films / places, articles from Hacker News).
+  Use this first for finds: short, specific queries (an artist, a title, a movement).
+- web_search {"query": "..."}: general web search (may be unavailable).
 - fetch_page {"url": "..."}: read a page (from a search result) to check it really fits.
 - look_at_save {"id": "...", "question": "optional: what to look for (you will see the image if there is one)"}
 - add_find {"type": one of KINDS, "title": "...", "url": "...", "why": "one sentence: why it fits THEM, citing their taste"}:
@@ -873,6 +931,11 @@ While finds today are under {FINDS_PER_DAY}, finding varied things that fit them
 
 def agent_tool(name, args, run):
     a = args if isinstance(args, dict) else {}
+    if name == "search_catalog":
+        res = catalog_search(str(a.get("where") or ""), str(a.get("query") or ""))
+        for r in res:
+            run["seen"][r["url"]] = r
+        return {"results": res} if res else {"results": [], "hint": "nothing found; try a shorter or different query"}
     if name == "web_search":
         res, via = web_search(str(a.get("query") or ""))
         for r in res:
