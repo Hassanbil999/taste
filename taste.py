@@ -632,17 +632,37 @@ def resolve_ids(evidence, valid, titles):
             out.append(hit)
     return out
 
-def clean_claims(lst, valid, n, titles=None):
-    out = []
+STOP = set("about after again their there these those which while where would could should other being every "
+           "things thing your yours with from that this into over than them they what when like love loves".split())
+
+def words_of(s):
+    return {w for w in re.findall(r"[a-z][a-z'-]{3,}", str(s).lower()) if w not in STOP}
+
+def infer_evidence(text, index):
+    """For a claim the model gave without ids: the saves it actually names (title words) or echoes (style words)."""
+    tw = words_of(text)
+    scored = []
+    for item_id, title_words, style_words in index:
+        score = 3 * len(tw & title_words) + len(tw & style_words)
+        if score:
+            scored.append((score, item_id))
+    return [i for _, i in sorted(scored, reverse=True)[:4]]
+
+def clean_claims(lst, valid, n, titles=None, index=None):
+    out, dropped = [], []
     for c in lst if isinstance(lst, list) else []:
         if isinstance(c, str):
             c = {"text": c, "evidence": []}
         if not isinstance(c, dict):
             continue
-        text = str(c.get("text") or "").strip()[:320]
-        ev = resolve_ids(c.get("evidence") or [], valid, titles or {})
+        text = str(c.get("text") or c.get("claim") or c.get("pattern") or "").strip()[:320]
+        ev = resolve_ids(c.get("evidence") or c.get("ids") or [], valid, titles or {}) or infer_evidence(text, index or [])
         if text and ev:
             out.append({"text": text, "evidence": list(dict.fromkeys(ev))[:8]})
+        elif text:
+            dropped.append(text[:60])
+    if dropped:
+        log(f"dropped {len(dropped)} claim(s) with no evidence:", dropped[:2])
     return out[:n]
 
 def rebuild_profile():
@@ -698,7 +718,9 @@ not a title. Patterns are the most important part: always give 2-5."""
             if isinstance(p, dict) and clean_hex([p.get("hex", "")]):
                 palette.append({"hex": clean_hex([p["hex"]])[0], "name": str(p.get("name") or "")[:40],
                                 "evidence": resolve_ids(p.get("evidence") or [], valid, titles)[:6]})
-        cc = lambda x, n: clean_claims(x, valid, n, titles)
+        index = [(i["id"], words_of(i.get("title")), words_of(" ".join(i.get("keywords", []) + i.get("ideas", []) +
+                  [i.get("mood", ""), i.get("vibe", ""), i.get("style", ""), i.get("tone", "")]))) for i in done]
+        cc = lambda x, n: clean_claims(x, valid, n, titles, index)
         new = {"summary": summary[:1200], "sections": {s: cc(secs.get(s), 4) for s in SECTIONS},
                "palette": palette[:8], "patterns": cc(out.get("patterns"), 5),
                "dislikes": cc(out.get("dislikes"), 5), "shifts": cc(out.get("shifts"), 5),
