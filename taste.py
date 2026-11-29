@@ -720,6 +720,8 @@ not a title. Patterns are the most important part: always give 2-5."""
                                 "evidence": resolve_ids(p.get("evidence") or [], valid, titles)[:6]})
         index = [(i["id"], words_of(i.get("title")), words_of(" ".join(i.get("keywords", []) + i.get("ideas", []) +
                   [i.get("mood", ""), i.get("vibe", ""), i.get("style", ""), i.get("tone", "")]))) for i in done]
+        index += [(f["id"], words_of(f.get("title")), words_of(f.get("why"))) for f in d["feed"] if f.get("status") != "new"]
+        index += [(m["id"], set(), words_of(m["text"] + " " + m.get("why", ""))) for m in d["memory"]]
         cc = lambda x, n: clean_claims(x, valid, n, titles, index)
         new = {"summary": summary[:1200], "sections": {s: cc(secs.get(s), 4) for s in SECTIONS},
                "palette": palette[:8], "patterns": cc(out.get("patterns"), 5),
