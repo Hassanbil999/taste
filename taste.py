@@ -33,6 +33,7 @@ Endpoints (POSTs need the header X-Taste-Token: $TASTE_TOKEN)
 """
 import base64, hmac, html, json, os, queue, re, shutil, subprocess, sys, threading, time, uuid
 import urllib.error, urllib.parse, urllib.request
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -394,14 +395,47 @@ def ask_json(prompt, image_url=None):
         return parse_json(fixed)
 
 # ================================================================ reading anything you save
-def _meta(raw, *names):
-    for n in names:
-        for pat in (rf'<meta[^>]+(?:property|name)=["\']{n}["\'][^>]*content=["\']([^"\']*)',
-                    rf'<meta[^>]+content=["\']([^"\']*)["\'][^>]*(?:property|name)=["\']{n}["\']'):
-            m = re.search(pat, raw, re.I)
-            if m and m.group(1).strip():
-                return html.unescape(m.group(1).strip())
-    return ""
+class PageParser(HTMLParser):
+    """Linear-time page reader: <title>, <meta> tags and visible text (no regex backtracking,
+    which can hold the interpreter lock for seconds on big pages and stall every request)."""
+    SKIP = {"script", "style", "svg", "noscript", "template", "iframe"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.meta, self.title, self.text, self.skip, self.in_title, self.size = {}, "", [], 0, False, 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip += 1
+        elif tag == "title":
+            self.in_title = True
+        elif tag == "meta":
+            a = dict(attrs)
+            key = (a.get("property") or a.get("name") or "").lower()
+            if key and a.get("content") and key not in self.meta:
+                self.meta[key] = a["content"].strip()
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self.skip:
+            self.skip -= 1
+        elif tag == "title":
+            self.in_title = False
+
+    def handle_data(self, data):
+        if self.in_title and not self.title:
+            self.title = data.strip()
+        elif not self.skip and self.size < 20000 and data.strip():
+            self.text.append(data.strip())
+            self.size += len(data)
+
+def parse_page(raw):
+    pp = PageParser()
+    try:
+        pp.feed(raw)
+        pp.close()
+    except Exception:
+        pass
+    return pp
 
 def read_page(url, limit=6000):
     """{title, description, image, text, site} for a web page. Apify if connected, else a plain fetch."""
@@ -420,16 +454,15 @@ def read_page(url, limit=6000):
         if ctype.startswith("image/"):
             info["image"] = final
             return info
-        raw = raw.decode("utf-8", "replace")
-        info["title"] = _meta(raw, "og:title", "twitter:title") or html.unescape(
-            (re.search(r"(?is)<title[^>]*>(.*?)</title>", raw) or [None, ""])[1]).strip()
-        info["description"] = _meta(raw, "og:description", "description", "twitter:description")
-        img = _meta(raw, "og:image", "og:image:url", "twitter:image")
+        pp = parse_page(raw[:800_000].decode("utf-8", "replace"))
+        m = lambda *keys: next((pp.meta[k] for k in keys if pp.meta.get(k)), "")
+        info["title"] = m("og:title", "twitter:title") or pp.title
+        info["description"] = m("og:description", "description", "twitter:description")
+        img = m("og:image", "og:image:url", "og:image:secure_url", "twitter:image")
         info["image"] = urllib.parse.urljoin(final, img) if img else ""
-        info["site"] = _meta(raw, "og:site_name") or info["site"]
+        info["site"] = m("og:site_name") or info["site"]
         if not info["text"]:
-            body = re.sub(r"(?is)<(script|style|svg|noscript|nav|footer|header)\b.*?</\1>", " ", raw)
-            info["text"] = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()[:limit]
+            info["text"] = " ".join(pp.text)[:limit]
     except Exception as e:
         info["text"] = info["text"] or f"(could not read the page: {str(e)[:80]})"
     return info
@@ -1263,6 +1296,11 @@ def main():
     with LOCK:                                   # saves cut off by a restart get studied again
         d = load()
         save_db(d)
+        l = load_log()
+        for r in l["runs"]:
+            if not r.get("summary"):
+                r["summary"] = "Interrupted by a restart. Nothing was lost; the next run picks up from here."
+        write_json(LOG, l)
     for it in [i for i in d["items"] if i.get("status") == "pending"]:
         threading.Thread(target=study, args=(it["id"],), daemon=True).start()
     for target in (rebuild_loop, agent_scheduler):
