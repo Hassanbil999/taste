@@ -1148,7 +1148,9 @@ def card_svg(d):
         out.append(f'<text x="80" y="{172 + i * 46}" font-family="Georgia, serif" font-size="34" fill="#1f1d1a">{e(ln)}</text>')
     y = 172 + len(lines) * 46 + 30
     for i, t in enumerate(pats):
-        out.append(f'<text x="80" y="{y + i * 36}" font-family="Georgia, serif" font-style="italic" font-size="24" fill="#5c544b">{e(t[:80])}</text>')
+        first = wrap(t, 74)[0] if t else ""
+        t = first if first == t else first.rstrip(",;: ") + "…"
+        out.append(f'<text x="80" y="{y + i * 36}" font-family="Georgia, serif" font-style="italic" font-size="24" fill="#5c544b">{e(t)}</text>')
     for i, c in enumerate(pal):
         out.append(f'<circle cx="{110 + i * 74}" cy="548" r="28" fill="{c}" stroke="#00000014"/>')
     out.append(f'<text x="1120" y="556" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#5c544b">{e(" · ".join(words[:5]))}</text>')
