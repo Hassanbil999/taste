@@ -1,0 +1,4 @@
+data/
+taste.log
+__pycache__/
+*.tmp
