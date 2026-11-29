@@ -1261,6 +1261,8 @@ def render_prompt(x):
         L += ["", "Things I've said about my taste (these override everything):"] + [f"- {t}" for t in x["told"]]
     if x["examples"]:
         L += ["", "Examples of things I love:"] + [f"- {e['title']}: {e['url']}" for e in x["examples"]]
+    if not any(x[k] for k in ("palette", "words", "details", "likes", "avoid", "told", "examples")):
+        L += ["(Taste hasn't learned enough about this side of me yet. Ask me a few questions first.)"]
     if x.get("note"):
         L += ["", x["note"].rstrip(".") + "."]
     L += ["", "Keep to this taste. If something you suggest goes against it, say so and explain why."]
@@ -1284,6 +1286,8 @@ def export_task(xid, task):
     done = [i for i in d["items"] if i.get("status") == "done"]
     areas, picks, examples, note = guess_areas(task), None, None, ""
     try:
+        if not tr and not done:
+            raise ValueError("nothing learned yet")       # don't let the model invent a taste
         out = ask_json(f"""Someone wants help with this task: "{task}".
 From their taste profile, pick ONLY what matters for this task. Fewer, sharper traits beat everything.
 
