@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Taste</title>
+<meta name="description" content="A living portrait of your taste, kept by an agent that pays attention.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..650;1,9..144,300..500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23b5763a'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="bar">
+  <a class="mark" href="/">Taste</a>
+  <span id="status" class="status" role="status"><i></i><span>connecting…</span></span>
+  <nav>
+    <a href="/log">Agent log</a>
+    <a href="/card" target="_blank" rel="noopener">Share card</a>
+    <button id="chatBtn" class="pill">Talk to Taste</button>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <p class="eyebrow" id="updated">A portrait of your taste</p>
+    <p id="summary" class="summary"></p>
+    <div id="palette" class="palette" aria-label="Your palette"></div>
+    <div id="words" class="words"></div>
+  </section>
+
+  <div id="portrait">
+    <section class="block" id="patternsBlock">
+      <h2>Patterns Taste has noticed</h2>
+      <div id="patterns" class="patterns"></div>
+    </section>
+
+    <section class="block">
+      <h2>Across everything you like</h2>
+      <div id="sections" class="sections"></div>
+    </section>
+
+    <section class="block two">
+      <div><h2>What you push away</h2><div id="dislikes" class="claims"></div></div>
+      <div><h2>How your taste has moved</h2><ol id="shifts" class="timeline"></ol></div>
+    </section>
+  </div>
+
+  <section class="block">
+    <div class="head">
+      <h2>Taste found this for you</h2>
+      <button id="runAgent" class="ghost">Look for more now</button>
+    </div>
+    <div id="feed" class="feed"></div>
+  </section>
+
+  <section class="block">
+    <h2>Everything you saved <span id="count" class="muted"></span></h2>
+    <div id="saves" class="saves"></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div id="lock" class="lock" hidden>
+    <form id="tokenForm"><label for="tokenIn">Your Taste token</label>
+      <input id="tokenIn" type="password" autocomplete="off" placeholder="the TASTE_TOKEN on your Sprite"><button>Unlock</button></form>
+  </div>
+  <p class="muted" id="agentInfo"></p>
+  <button id="clearBtn" class="danger">Clear everything</button>
+</footer>
+
+<aside id="chat" class="chat" aria-label="Talk to Taste" aria-hidden="true">
+  <div class="chat-head">
+    <div><b>Talk to Taste</b><small>Correct it. It remembers why.</small></div>
+    <button id="chatClose" class="x" aria-label="Close chat">&times;</button>
+  </div>
+  <div id="msgs" class="msgs" aria-live="polite"></div>
+  <form id="chatForm" class="chat-form">
+    <input id="chatIn" placeholder="e.g. Not minimal, just calm." autocomplete="off" aria-label="Message Taste">
+    <button>Send</button>
+  </form>
+</aside>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

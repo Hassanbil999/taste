@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent log</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..650;1,9..144,300..500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+<style>
+.run { background: var(--paper); border-radius: 18px; padding: 22px 24px; box-shadow: var(--shadow); margin-bottom: 18px; }
+.run h3 { font: 450 22px/1.35 var(--serif); margin: 4px 0 6px; }
+.run .meta { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.run .sum { color: var(--ink-2); margin: 6px 0 0; }
+.steps { list-style: none; margin: 16px 0 0; padding: 0 0 0 18px; border-left: 2px solid var(--line); }
+.steps li { margin: 0 0 14px; position: relative; }
+.steps li::before { content: ""; position: absolute; left: -24px; top: .5em; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.steps b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 600; }
+.steps .why { color: var(--ink-2); display: block; }
+.steps .res { color: var(--muted); font-size: 13px; display: block; overflow-wrap: anywhere; }
+details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="mark" href="/">Taste</a>
+  <span class="status live" id="status"><i></i><span>agent log</span></span>
+  <nav><a href="/">Your portrait</a><button id="run" class="pill">Run the agent now</button></nav>
+</header>
+<main>
+  <section class="hero">
+    <p class="eyebrow">What Taste decided, and why</p>
+    <p class="summary">Every few hours Taste runs on its own: it decides what's most worth doing, then works with its tools until it's done.</p>
+  </section>
+  <section class="block"><div id="runs"></div></section>
+</main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let TOKEN = ""; try { TOKEN = localStorage.getItem("taste-token") || ""; } catch (e) {}
+const LABEL = { web_search: "searched the web", fetch_page: "read a page", look_at_save: "looked at a save", add_find: "found something for you",
+  ask_question: "asked you a question", note: "noted", update_profile: "updated your portrait", restudy_save: "studied a save again", done: "finished" };
+function toast(t){const el=document.getElementById("toast");el.textContent=t;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3000);}
+async function load() {
+  const l = await (await fetch("/api/log")).json();
+  document.getElementById("runs").innerHTML = l.runs.length ? l.runs.map(r => `
+    <article class="run">
+      <div class="meta">${new Date(r.time * 1000).toLocaleString()} · ${esc(r.reason)} · ${r.steps.length} steps${r.finds ? " · " + r.finds + " found" : ""}</div>
+      <h3>${esc(r.focus || "Deciding what to do…")}</h3>
+      <p class="sum">${esc(r.summary || "Running now…")}</p>
+      <details ${r === l.runs[0] ? "open" : ""}><summary>Every step</summary>
+      <ol class="steps">${r.steps.map(s => `<li><b>${esc(LABEL[s.action] || s.action)}</b> <span class="res">${esc(s.args)}</span>
+        <span class="why">${esc(s.why)}</span><span class="res">→ ${esc(s.result)}</span></li>`).join("")}</ol></details>
+    </article>`).join("") : `<p class="none">No runs yet. Taste's agent starts on its own once you've saved a few things.</p>`;
+}
+document.getElementById("run").onclick = async () => {
+  const r = await fetch("/api/agent/run", { method: "POST", headers: { "Content-Type": "application/json", "X-Taste-Token": TOKEN }, body: "{}" });
+  toast(r.status === 401 ? "Open your portrait with ?token=... once so Taste knows it's you." : "Taste is going out to look for you.");
+};
+load();
+const es = new EventSource("/events");
+es.addEventListener("log", () => load());
+</script>
+</body>
+</html>
